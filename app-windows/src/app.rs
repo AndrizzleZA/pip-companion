@@ -2555,15 +2555,21 @@ impl App {
             self.feed_meta.insert(id, meta);
         }
         self.events = result.events;
+        // Only a round that actually went to the network decides when the next one is (§74).
+        //
+        // `result.online` echoes what was *asked for*, not what happened, so the other branch is
+        // a deliberate cache read — at startup, and at midnight to slide the two-week window —
+        // and it used to answer by arming a fifteen-minute retry. At startup that landed after
+        // the twenty-second first sync had been armed, on the same timer id, and replaced it: the
+        // first real calendar round of every session was a quarter of an hour late, and the five
+        // minute health check found a stale timestamp and said so. A cache read now leaves the
+        // schedule exactly as its caller set it. A round that tried the network and failed is a
+        // different thing and is still handled, by the backoff below.
         if result.online {
             // Hourly when healthy; back off to 15, 30, 60, 120 minutes while failing.
             self.sync_failures = if failures > 0 { self.sync_failures + 1 } else { 0 };
             let minutes = if self.sync_failures == 0 { 60 } else { (15u32 << (self.sync_failures - 1).min(3)).min(120) };
             self.schedule_calsync(minutes * 60_000);
-        } else {
-            // Read from the cache because there was no network. Try again rather than waiting for
-            // something else to happen to kick a round off.
-            self.schedule_calsync(RETRY_MS);
         }
         self.reschedule();
         self.ui_invalidate();

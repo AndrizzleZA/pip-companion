@@ -71,10 +71,17 @@ pub fn button_width(label: &str, s: f32) -> f32 {
     text::width(&fonts().semibold, 12.5 * s, label) + 30.0 * s
 }
 
-/// A raised panel for a group of rows: lip, face, and a light edge along the top (§73).
+/// A raised panel for a group of rows: a soft shadow, a lip, a face, and a light edge along the
+/// top (§73, shadow added §74).
+///
+/// The shadow is the same one the speech bubble has used since the beginning, at the same
+/// strength, so a panel in the window and a bubble on the desktop sit on the screen the same way.
+/// It is four blurred rounded rectangles, which is what makes the difference between a slab and
+/// a lighter rectangle printed on the background.
 pub fn panel(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, pal: &Palette, s: f32) {
     let rad = 16.0 * s;
     let lip = 3.0 * s;
+    super::soft_shadow(pm, x, y, w, h + lip, rad, s, if pal.dark { 0.20 } else { 0.11 });
     fill_rrect(pm, x, y + lip, w, h, rad, color(mix(pal.surface, 0x000000, if pal.dark { 0.5 } else { 0.1 }), 1.0));
     fill_rrect(pm, x, y, w, h, rad, color(pal.surface, 1.0));
     fill_rrect(pm, x + rad * 0.7, y + 2.0 * s, w - rad * 1.4, 1.5 * s, 1.0 * s, color(mix(pal.surface, 0xFFFFFF, if pal.dark { 0.22 } else { 0.9 }), 1.0));

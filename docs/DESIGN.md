@@ -3662,3 +3662,93 @@ third of the letters.
 Clippy reports exactly the warnings it reported before — the two new eight-argument drawing
 functions carry an `allow` with the reason, because a struct for `(pm, x, y, w, value, fill, pal,
 s)` is a struct nobody would ever read.
+
+## 74. The calendar was never late, and the page was full of editors nobody opened, 2026-11-15
+
+### The calendar bug, which was two bugs
+
+Six days of real use left 82 starts in the log and 29 lines saying *the calendar had gone quiet;
+starting it again* — one start in three, always about five minutes in. Nothing was broken enough
+to notice, which is exactly the kind of thing §25's watchdog exists to surface and exactly the
+kind of thing that gets ignored once it cries wolf.
+
+**First fault: the startup sync was being cancelled by the startup cache read.** On launch Pip
+does two things in order:
+
+```rust
+self.start_sync(false);             // read the on-disk cache, no network
+self.set_timer(T_CALSYNC, 20_000);  // and the first real round in twenty seconds
+```
+
+`start_sync` is asynchronous, so its result lands *after* that timer is armed. And `on_calsync`
+ended with:
+
+```rust
+} else {
+    // Read from the cache because there was no network.
+    self.schedule_calsync(RETRY_MS);   // fifteen minutes
+}
+```
+
+`result.online` echoes what was *asked for*, not what happened — `SyncResult { online, .. }` is
+the request flag passed straight through — so that branch is not "the network failed", it is "we
+deliberately read the cache". It armed a fifteen-minute retry **on the same timer id**, replacing
+the twenty-second one. The first real calendar round of every session was therefore a quarter of
+an hour late, not twenty seconds. The same line also pushed the midnight window-slide's next
+round from the hour to fifteen minutes past it.
+
+A cache read now leaves the schedule exactly as its caller set it. A round that tried the network
+and failed is a different thing and was always handled separately, by the backoff.
+
+**Second fault: the watchdog was judging a fresh session by the last one.** `health::gone_quiet`
+took the baseline as `last_ok` whenever it had one, and `last_ok` is read back from disk. After a
+PC has been off overnight it names a time long before this session began, so five minutes into
+every morning every job looked dead:
+
+```rust
+let baseline = if last_ok > 0 { last_ok } else { since };
+```
+
+It is now `last_ok.max(since)`, because **a job cannot have been quiet during hours when the
+program was not running**. The `last_ok == 0` case falls out of the same rule instead of needing
+its own branch. One existing test had to move its `since` back — it was asserting the *allowance*
+and had picked a startup time that is now the binding constraint — and
+`a_pc_that_was_switched_off_is_not_a_job_that_stopped` holds the new rule.
+
+Either fix alone would have silenced the log line. Only both together make the calendar actually
+sync when it said it would.
+
+### Closed by default
+
+Andre's words: *the unused reminders take up a lot of the space on the page.* They did. A reminder
+you were not editing drew a name field, a stepper per time, an add button, seven day circles, a
+line of prose and three buttons — about a hundred and fifty pixels each. Four reminders and the
+page was six hundred pixels of editors nobody had asked to open.
+
+A closed reminder is now a name, one line saying when it next goes off, and its switch: 54 units.
+Clicking the row unfolds the editor, clicking **Done** folds it, and only one is ever open. The
+switch is cut out of the row's hit rectangle, so flicking a reminder off does not also unfold it.
+A reminder added with the button opens itself, because that is the one you certainly came to edit.
+Important dates got the same treatment, and `reminder_summary` is one function used by both the
+closed row and the foot of the open editor, so the two cannot say different things.
+
+**Water folds too**, which matters more than it sounds: its four rows of interval, hours, days and
+daily goal sat across the top of the page whether or not anybody was going to touch them — and
+sat there in full even when water was switched off, which is the plainest clutter there is,
+controls for something you are not using. Closed it reads *"Every 1 h, 8 a day · 3 so far today"*.
+Do Not Disturb hides its hours by the same rule.
+
+Four reminders, water and the quiet hours now fit on one page where one reminder used to need a
+scroll. Nothing was removed: everything is one click away, and the click is on the thing itself.
+
+### And a shadow
+
+The panels now carry the same soft shadow the speech bubble has had since the beginning, at the
+same strength — four blurred rounded rectangles, already in `draw`, never used in the settings
+window. It is the difference between a slab and a lighter rectangle printed on the background,
+and it means a panel in the window and a bubble on the desktop sit on the screen the same way.
+
+### Measured
+
+Startup 25 ms. 216 tests pass, clippy unchanged. The settings window only repaints on
+interaction, so the shadows cost nothing at rest.

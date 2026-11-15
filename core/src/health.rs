@@ -11,15 +11,23 @@
 
 /// Has a job gone quiet?
 ///
-/// `last_ok` is when it last finished, or 0 if it never has — in which case it is judged from
-/// `since`, when Pip started, because a job that has never run once is the worst case, not an
-/// excused one. `every` is the job's own interval.
+/// `last_ok` is when it last finished, or 0 if it never has. `since` is when Pip started, and
+/// `every` is the job's own interval.
+///
+/// Silence is counted from the later of the two, because **a job cannot have been quiet during
+/// hours when the program was not running** (§74). `last_ok` is read back from disk, so after a
+/// PC has been off overnight it names a time long before this session began; judging by it alone
+/// declared every job dead a few minutes into every morning. That cost nothing but a misleading
+/// line in the log and a redundant kick — and a watchdog whose alarms are mostly false is one
+/// nobody reads, which is the whole thing it was built not to be.
+///
+/// The `last_ok == 0` case falls out of the same rule rather than needing its own: a job that has
+/// never run is judged from startup, because it has nothing else to be judged from.
 ///
 /// The allowance is generous on purpose. A watchdog that cries wolf over one slow round gets
 /// ignored, and the stoppages worth catching are measured in hours, not minutes.
 pub fn gone_quiet(last_ok: i64, since: i64, every: i64, now: i64) -> bool {
-    let baseline = if last_ok > 0 { last_ok } else { since };
-    now.saturating_sub(baseline) > allowance(every)
+    now.saturating_sub(last_ok.max(since)) > allowance(every)
 }
 
 /// Three rounds, and never less than ten minutes, so a job that runs every minute isn't declared
@@ -67,9 +75,24 @@ mod tests {
 
     #[test]
     fn a_slow_job_gets_three_rounds_not_ten_minutes() {
+        // Pip has been up all day in both of these, so startup is not what decides them.
         let hourly = 3600;
-        assert!(!gone_quiet(NOW - 2 * hourly, NOW - 9999, hourly, NOW));
-        assert!(gone_quiet(NOW - 4 * hourly, NOW - 9999, hourly, NOW));
+        let up = NOW - 12 * hourly;
+        assert!(!gone_quiet(NOW - 2 * hourly, up, hourly, NOW));
+        assert!(gone_quiet(NOW - 4 * hourly, up, hourly, NOW));
+    }
+
+    /// The calendar bug in §74. Pip starts in the morning, reads yesterday evening's sync
+    /// timestamp off the disk, and five minutes later the watchdog has to decide whether the
+    /// calendar is broken. It is not: it has had five minutes, and nothing can be quiet for
+    /// longer than the program has been running.
+    #[test]
+    fn a_pc_that_was_switched_off_is_not_a_job_that_stopped() {
+        let hourly = 3600;
+        let last_night = NOW - 14 * hourly;
+        assert!(!gone_quiet(last_night, NOW - 5 * 60, hourly, NOW), "five minutes into a new session");
+        // But once this session itself has been silent too long, it is a real stoppage again.
+        assert!(gone_quiet(last_night, NOW - 4 * hourly, hourly, NOW), "four hours up and still nothing");
     }
 
     #[test]

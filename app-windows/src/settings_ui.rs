@@ -111,6 +111,8 @@ pub enum UiAct {
     RemTimeRemove(String, usize),
     RemDay(String, u32),
     RemImportant(String),
+    /// Unfold this reminder's editor, or fold it away if it is the one already open (§74).
+    RemOpen(String),
     RemDelete(String),
     OpenData,
     Install,
@@ -189,6 +191,8 @@ pub struct SettingsUi {
     edit_origin: Option<Box<pip_core::Settings>>,
     /// Comma-separated keywords while that field is being edited.
     keywords_buf: String,
+    /// The one reminder whose editor is unfolded, by id. Closed rows are a name and a time.
+    open_item: Option<String>,
     /// The gesture the companion on the Pip page is making, and when it started (§72).
     ///
     /// A still picture of a creature that has forty-four animations is a waste of the creature.
@@ -216,6 +220,7 @@ impl SettingsUi {
             usage_prev: None,
             edit_origin: None,
             keywords_buf: String::new(),
+            open_item: None,
             preview: None,
         }
     }
@@ -493,6 +498,7 @@ impl App {
         let cpu_rate = ui.cpu_rate;
         let kw_buf = ui.keywords_buf.clone();
         let prev_anim = ui.preview;
+        let open = ui.open_item.clone();
         let Some(mut pm) = ui.surface.canvas() else { return };
         fill_rrect(&mut pm, 0.0, 0.0, w, h, 0.0, color(pal.window, 1.0));
 
@@ -503,8 +509,8 @@ impl App {
         match page {
             Page::Today => self.page_today(&mut c),
             Page::Pet => self.page_pet(&mut c, &focus, prev_anim),
-            Page::Reminders => self.page_reminders(&mut c, &focus),
-            Page::Calendars => self.page_calendars(&mut c, &focus, &kw_buf),
+            Page::Reminders => self.page_reminders(&mut c, &focus, &open),
+            Page::Calendars => self.page_calendars(&mut c, &focus, &open),
             Page::Email => self.page_email(&mut c, &focus, &kw_buf),
             Page::About => self.page_about(&mut c, usage, cpu_rate),
         }
@@ -829,10 +835,39 @@ impl App {
         c.panel_end();
     }
 
-    /// Water is a reminder Pip already knows how to time, so it sits with the rest of them.
-    fn water_section(&self, c: &mut Ctx) {
+    /// How tall the water group is: one row unless you have opened it (§74).
+    fn water_rows_h(&self, s: f32, open: bool) -> f32 {
+        if self.settings.water.enabled && open { 224.0 * s } else { 60.0 * s }
+    }
+
+    /// Water is a reminder Pip already knows how to time, so it sits with the rest of them —
+    /// and since §74 it folds like one too.
+    ///
+    /// Its four rows of interval, hours, days and daily goal took the top third of the page
+    /// whether or not anybody was going to touch them, and the whole of it when water was
+    /// switched off, which is the plainest clutter there is: controls for something you are not
+    /// using. Closed, it is one line saying what it is currently doing.
+    fn water_section(&self, c: &mut Ctx, open: bool) {
+        let s = c.s;
         let w = &self.settings.water;
-        let cy = c.row("Water reminders", Some("Gentle nudges, counted from your last glass"));
+        let shut = !w.enabled || !open;
+        let hint = if !w.enabled {
+            "Gentle nudges, counted from your last glass".to_string()
+        } else {
+            let goal = if w.daily_goal == 1 { "1 a day".to_string() } else { format!("{} a day", w.daily_goal) };
+            format!("Every {}, {goal} \u{00b7} {} so far today", fmt_minutes(w.interval_min), local_count(self))
+        };
+        let cy = c.row("Water reminders", Some(&hint));
+        c.toggle(cy, w.enabled, UiAct::WaterOn);
+        // The row opens and closes the rest, with the switch cut out of it.
+        if w.enabled {
+            let r = R::new(c.x0 - 14.0 * s, cy - 30.0 * s, c.x1 - c.x0 - 56.0 * s, 60.0 * s);
+            c.hits.push((r, UiAct::RemOpen("water".into())));
+        }
+        if shut {
+            c.panel_end();
+            return;
+        }
         c.toggle(cy, w.enabled, UiAct::WaterOn);
         let x1 = c.x1;
         let s = c.s;
@@ -857,12 +892,13 @@ impl App {
         c.panel_end();
     }
 
-    fn page_reminders(&self, c: &mut Ctx, focus: &Option<Field>) {
+    fn page_reminders(&self, c: &mut Ctx, focus: &Option<Field>, open: &Option<String>) {
         let s = c.s;
         let f = fonts();
         c.plate("WATER");
-        c.panel(224.0 * s); // 60+52+52+60
-        self.water_section(c);
+        let water_open = open.as_deref() == Some("water");
+        c.panel(self.water_rows_h(s, water_open));
+        self.water_section(c, water_open);
         c.plate("YOUR REMINDERS");
         c.y += 6.0 * s;
         // The empty state ends its own section and nothing else. It used to `return`, which took
@@ -879,12 +915,38 @@ impl App {
                 c.y += 19.0 * s;
             }
             c.plate("WHEN IT SPEAKS UP");
-            c.panel(172.0 * s); // 60+52+60
+            c.panel(self.quiet_rows_h(s));
             self.quiet_section(c);
             return;
         }
         let now = platform::now_unix();
         for r in &self.settings.reminders {
+            // Closed unless you are editing it (§74).
+            //
+            // A reminder you are not touching used to show a name field, a stepper per time, an
+            // add button, seven day circles, a line of prose and three buttons — about a hundred
+            // and fifty pixels of controls, each. Five reminders filled the page with editors
+            // nobody had asked to open. Closed, it is a name, when it next goes off, and the
+            // switch; the editor is one click away and only ever one is open.
+            if open.as_deref() != Some(r.id.as_str()) {
+                let h = 54.0 * s;
+                let (x, y, w) = (c.x0 - 14.0 * s, c.y + 5.0 * s, c.x1 - c.x0 + 28.0 * s);
+                ui::panel(c.pm, x, y, w, h, &c.pal, s);
+                if r.important {
+                    fill_rrect(c.pm, x + 5.0 * s, y + 12.0 * s, 3.5 * s, h - 24.0 * s, 2.0 * s, color(0xFFB020, 1.0));
+                }
+                let title = if r.title.trim().is_empty() { "Reminder" } else { r.title.trim() };
+                text::draw(c.pm, &f.semibold, 13.5 * s, c.x0, y + 23.0 * s, c.pal.text, 1.0, title);
+                let when = reminder_summary(self, r, now);
+                text::draw(c.pm, &f.regular, 11.5 * s, c.x0, y + 40.0 * s, c.pal.muted, 1.0, &when);
+                let tg = ui::toggle(c.pm, c.x1 - ui::TOGGLE_W * s, y + h / 2.0 - 13.0 * s, r.enabled, &c.pal, s);
+                // The row opens; the switch is cut out of it, so flicking a reminder off does not
+                // also unfold an editor you did not ask for.
+                c.hits.push((R::new(x, y, w - 70.0 * s, h), UiAct::RemOpen(r.id.clone())));
+                c.hits.push((tg, UiAct::RemOn(r.id.clone())));
+                c.y += h + 8.0 * s;
+                continue;
+            }
             // Times wrap onto as many rows as they need, so "morning, noon and night" is one card
             // rather than three reminders.
             let cell_w = 122.0 * s + if r.times.len() > 1 { 24.0 * s } else { 0.0 };
@@ -893,7 +955,7 @@ impl App {
             let time_rows = cells.div_ceil(per_row).max(1);
             let card_h = (52.0 + time_rows as f32 * 34.0 + 34.0 + 34.0 + 12.0) * s;
             let (x, y, w) = (c.x0 - 14.0 * s, c.y + 6.0 * s, c.x1 - c.x0 + 28.0 * s);
-            fill_rrect(c.pm, x, y, w, card_h - 12.0 * s, 14.0 * s, color(c.pal.surface, 1.0));
+            ui::panel(c.pm, x, y, w, card_h - 12.0 * s, &c.pal, s);
             if r.important {
                 fill_rrect(c.pm, x + 5.0 * s, y + 16.0 * s, 3.5 * s, card_h - 44.0 * s, 2.0 * s, color(0xFFB020, 1.0));
             }
@@ -941,27 +1003,12 @@ impl App {
             }
             // Row 3: next occurrence + actions
             let row3 = days_y + 32.0 * s;
-            let next = if !r.enabled {
-                "Off".to_string()
-            } else {
-                match schedule::reminder_next(r, &self.state, now, &chrono::Local) {
-                    Some(t) => {
-                        let l = pip_core::time::local(&chrono::Local, t);
-                        let today = pip_core::time::local(&chrono::Local, now).date();
-                        let day = if l.date() == today {
-                            "today".to_string()
-                        } else if Some(l.date()) == today.succ_opt() {
-                            "tomorrow".to_string()
-                        } else {
-                            pip_core::time::weekday_name(chrono::Datelike::weekday(&l.date())).to_string()
-                        };
-                        let rep = if r.days.is_empty() { "Once".to_string() } else { r.days.describe() };
-                        format!("{rep}  ·  next {day} at {}", hm(t))
-                    }
-                    None => "Not scheduled".into(),
-                }
-            };
-            text::draw(c.pm, &f.regular, 12.0 * s, c.x0, row3 + 19.0 * s, c.pal.muted, 1.0, &next);
+            let next = reminder_summary(self, r, now);
+            let done_w = ui::button_width("Done", s);
+            let done = R::new(c.x0, row3, done_w, 28.0 * s);
+            ui::button(c.pm, done, "Done", BtnStyle::Secondary, &c.pal, s, c.hover == Some(done));
+            c.hits.push((done, UiAct::RemOpen(r.id.clone())));
+            text::draw(c.pm, &f.regular, 12.0 * s, c.x0 + done_w + 12.0 * s, row3 + 19.0 * s, c.pal.muted, 1.0, &next);
             let del_w = ui::button_width("Delete", s);
             let imp_label = if r.important { "Important  ✓" } else { "Mark important" };
             let imp_w = ui::button_width(imp_label, s);
@@ -975,7 +1022,7 @@ impl App {
             c.y += card_h;
         }
         c.plate("WHEN IT SPEAKS UP");
-        c.panel(172.0 * s); // 60+52+60
+        c.panel(self.quiet_rows_h(s));
         self.quiet_section(c);
     }
 
@@ -989,15 +1036,23 @@ impl App {
     /// three, reminders still wait for a fullscreen game, and an important one still arrives
     /// silently while you are not being disturbed. `Settings::sanitize` pins all four, so the only
     /// thing removed is being asked.
+    /// How tall the "when it speaks up" group is: the hours vanish with the switch (§74).
+    fn quiet_rows_h(&self, s: f32) -> f32 {
+        if self.settings.quiet.enabled { 172.0 * s } else { 120.0 * s }
+    }
+
     fn quiet_section(&self, c: &mut Ctx) {
         let q = &self.settings.quiet;
         let n = &self.settings.notify;
         let x1 = c.x1;
         let cy = c.row("Do not disturb", Some("Reminders wait, except important ones. Your companion sleeps either way"));
         c.toggle(cy, q.enabled, UiAct::QuietOn);
-        let cy = c.row("Between", None);
-        c.stepper(cy, x1 - 158.0 * c.s, 150.0, &q.start.to_string(), UiAct::QuietStart(-30), UiAct::QuietStart(30));
-        c.stepper(cy, x1, 150.0, &q.end.to_string(), UiAct::QuietEnd(-30), UiAct::QuietEnd(30));
+        // The hours only matter while it is on.
+        if q.enabled {
+            let cy = c.row("Between", None);
+            c.stepper(cy, x1 - 158.0 * c.s, 150.0, &q.start.to_string(), UiAct::QuietStart(-30), UiAct::QuietStart(30));
+            c.stepper(cy, x1, 150.0, &q.end.to_string(), UiAct::QuietEnd(-30), UiAct::QuietEnd(30));
+        }
         let cy = c.row("Sound", Some("Pip has a voice; this is whether you hear it"));
         c.toggle(cy, n.sound, UiAct::Sound);
         c.panel_end();
@@ -1479,6 +1534,14 @@ impl App {
                 return;
             }
             UiAct::Focus(_) => return,
+            UiAct::RemOpen(id) => {
+                if let Some(ui) = &mut self.ui {
+                    ui.open_item = if ui.open_item.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                    ui.focus = None;
+                }
+                self.ui_invalidate();
+                return;
+            }
             UiAct::Menu(id) => {
                 self.menu_command(id);
                 self.ui_invalidate();
@@ -1572,6 +1635,9 @@ impl App {
                 st.reminders.push(fresh);
                 if let Some(ui) = &mut self.ui {
                     ui.just_added = Some(id.clone());
+                    // Unfolded, because a new reminder is the one thing you certainly came to
+                    // edit (§74). Everything else folds away, so only ever one is open.
+                    ui.open_item = Some(id.clone());
                     ui.focus = Some(Field::Title(id));
                     ui.scroll = f32::MAX; // clamped on next paint → shows the new card
                 }
@@ -1707,6 +1773,30 @@ fn local_count(app: &App) -> u32 {
     if app.state.water.day == Some(today) { app.state.water.count } else { 0 }
 }
 
+/// "Weekdays · next tomorrow at 08:00" — a reminder in one line, for the closed row and for the
+/// foot of the open editor (§74). One function, so the two can never say different things.
+fn reminder_summary(app: &App, r: &CustomReminder, now: i64) -> String {
+    if !r.enabled {
+        return "Off".to_string();
+    }
+    match schedule::reminder_next(r, &app.state, now, &chrono::Local) {
+        Some(t) => {
+            let l = pip_core::time::local(&chrono::Local, t);
+            let today = pip_core::time::local(&chrono::Local, now).date();
+            let day = if l.date() == today {
+                "today".to_string()
+            } else if Some(l.date()) == today.succ_opt() {
+                "tomorrow".to_string()
+            } else {
+                pip_core::time::weekday_name(chrono::Datelike::weekday(&l.date())).to_string()
+            };
+            let rep = if r.days.is_empty() { "Once".to_string() } else { r.days.describe() };
+            format!("{rep}  \u{00b7}  next {day} at {}", hm(t))
+        }
+        None => "Not scheduled".into(),
+    }
+}
+
 /// What the "Daily goal" row says underneath itself: how today is going, which used to be a row
 /// of its own called "Today" (§71).
 fn water_today(app: &App) -> String {
@@ -1780,7 +1870,7 @@ impl App {
 
     /// Birthdays, anniversaries and holidays: the dates you keep yourself, as opposed to the
     /// calendars you subscribe to further down the page.
-    fn dates_section(&self, c: &mut Ctx, focus: &Option<Field>) {
+    fn dates_section(&self, c: &mut Ctx, focus: &Option<Field>, open: &Option<String>) {
         let s = c.s;
         let f = fonts();
         let d = &self.settings.dates;
@@ -1807,6 +1897,20 @@ impl App {
         }
         let today = pip_core::time::local(&chrono::Local, platform::now_unix()).date();
         for item in &d.items {
+            // Closed unless you are editing it, exactly like a reminder (§74). A birthday you
+            // entered in March is a name and a date, not four controls.
+            if open.as_deref() != Some(item.id.as_str()) {
+                let h = 54.0 * s;
+                let (x, y, w) = (c.x0 - 14.0 * s, c.y + 5.0 * s, c.x1 - c.x0 + 28.0 * s);
+                ui::panel(c.pm, x, y, w, h, &c.pal, s);
+                let title = if item.title.trim().is_empty() { "Date" } else { item.title.trim() };
+                text::draw(c.pm, &f.semibold, 13.5 * s, c.x0, y + 23.0 * s, c.pal.text, 1.0, title);
+                let when = format!("{} {} \u{00b7} {}", item.day.clamp(1, 31), MONTHS[(item.month.clamp(1, 12) - 1) as usize], item.kind.label());
+                text::draw(c.pm, &f.regular, 11.5 * s, c.x0, y + 40.0 * s, c.pal.muted, 1.0, &when);
+                c.hits.push((R::new(x, y, w, h), UiAct::RemOpen(item.id.clone())));
+                c.y += h + 8.0 * s;
+                continue;
+            }
             let card_h = 176.0 * s;
             let (_, y) = self.card(c, card_h, false);
             let id = item.id.clone();
@@ -1871,12 +1975,12 @@ impl App {
         }
     }
 
-    fn page_calendars(&self, c: &mut Ctx, focus: &Option<Field>, _kw_buf: &str) {
+    fn page_calendars(&self, c: &mut Ctx, focus: &Option<Field>, open: &Option<String>) {
         let s = c.s;
         let f = fonts();
         c.plate("IMPORTANT DATES");
         c.panel(120.0 * s);
-        self.dates_section(c, focus);
+        self.dates_section(c, focus, open);
         // Connecting a calendar now happens on the calendar page, where you are already standing
         // when you want one (§71).
         c.plate("CALENDARS");
@@ -1983,6 +2087,7 @@ impl App {
                     ..Default::default()
                 });
                 if let Some(ui) = &mut self.ui {
+                    ui.open_item = Some(id.clone()); // a new date is the one you came to fill in
                     ui.focus = Some(Field::DateTitle(id));
                     ui.scroll = f32::MAX;
                 }
