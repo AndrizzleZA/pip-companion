@@ -3752,3 +3752,66 @@ and it means a panel in the window and a bubble on the desktop sit on the screen
 
 Startup 25 ms. 216 tests pass, clippy unchanged. The settings window only repaints on
 interaction, so the shadows cost nothing at rest.
+
+## 75. The same picture twice, 2026-11-22
+
+Andre sent the storybook game-UI kit again, unchanged, with "I want the UI style to look more or
+less like this picture". §73 had taken the *form* from it — plates, raised slabs, pressable
+buttons, gauges — and said the painted look needed artwork Pip does not ship. Getting the same
+picture back a second time is the answer to that: not close enough.
+
+So I looked at the picture again instead of at my summary of it, and the gap was not texture.
+
+**That kit is a light, warm, outlined world. Pip was a dark, flat one.** Three differences, none
+of which is paint:
+
+1. **Everything has a dark line round it.** Every panel, button, plate, chip and bar in that kit
+   is drawn with an outline and an inner bevel. Take the outlines off and the same colours read
+   as a flat modern app. Put them on and a plain rounded rectangle reads as a carved piece. It is
+   the cheapest characterful thing a procedural renderer can do, and §73 did not do it.
+2. **It is daylight.** Teal sky, warm stone slabs, green boards, amber buttons. Pip was near-black
+   on slate. No amount of bevelling was going to bridge that.
+3. **Greenery.** The signature of these kits is the leaves growing round the panels — and Pip has
+   drawn leaves since its first day, because Sprout wears two.
+
+All three are geometry and colour. The one thing that genuinely needs artwork is the speckled
+stone texture, and it turns out to be the least of it.
+
+### One shape, four strokes
+
+`ui::carve` is the whole look: outline, lip, face, and a light edge along the top. A panel, a
+button, a plate, a chip and the selected key of a segmented control are all that one function at
+different sizes, which is why they read as a set rather than as five things that happen to share
+a palette.
+
+The palette gained two colours. `outline` is the dark line, and `warm` is amber — because in
+these kits *a thing you press* is a colour as much as a shape, and it has to stay amber whatever
+the companion is painted. The companion's own colour still drives the plates, the toggles and the
+selected keys, so a lavender Pip re-skins the window coherently and the buttons stay buttons.
+
+Dark mode is the same world at night: dusk-teal sky, dim warm stone, the same greens and the same
+amber. It is not a separate design.
+
+### Leaves, twice
+
+The first attempt drew them from the panel's bottom corners at 16 units in, and on a 54-unit
+closed reminder row they came up through the words. Two fixes: only panels over 96 units tall get
+greenery at all, and the sprigs sit on the corner itself and fan outwards and upwards, away from
+anything the panel is saying.
+
+The leaf shape was wrong too. The first one offset its control points along the leaf's own
+direction, which gives a sliver; a leaf needs its belly written *perpendicular* to the direction
+it grows in. Two greens, five leaves and a berry per corner.
+
+### And the navigation band
+
+With a teal sky the row of page names was muted text on a mid-tone background — a contrast nobody
+should have to read, and a bare strip of sky above a row of slabs looked like the top of the
+window had failed to load. The band is stone now, with the outline along its bottom edge, and the
+muted colour went a shade darker so a hint reads on both the stone and the sky.
+
+### Measured
+
+216 tests pass, clippy reports exactly what it reported before. Nothing was added to what the
+program carries: no fonts, no images, no texture — the leaves are five quadratic curves each, and
+they are drawn only on panels tall enough to want them.

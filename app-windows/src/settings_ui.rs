@@ -521,8 +521,11 @@ impl App {
         // nothing else: no icon to decode, no second copy of the name as a heading below, and the
         // underline rather than a filled pill, because six filled pills in a row is a toolbar.
         let f = fonts();
-        fill_rrect(&mut pm, 0.0, 0.0, w, NAV_H * s, 0.0, color(pal.window, 1.0));
-        fill_rrect(&mut pm, 0.0, NAV_H * s - 1.0, w, 1.0, 0.0, color(pal.border, 0.7));
+        // The band is stone, not sky (§75): page names in the muted colour sat on the teal
+        // background at a contrast nobody should have to read, and a bare strip of sky above a
+        // row of slabs looked like the top of the window had failed to load.
+        fill_rrect(&mut pm, 0.0, 0.0, w, NAV_H * s, 0.0, color(pal.surface, 1.0));
+        fill_rrect(&mut pm, 0.0, NAV_H * s - 2.5 * s, w, 2.5 * s, 0.0, color(pal.outline, 1.0));
         let fs = 13.5 * s;
         let mut nx = x0;
         for (p, label) in PAGES {
@@ -531,12 +534,12 @@ impl App {
             let lw = text::width(font, fs, label);
             let r = R::new(nx - 8.0 * s, 12.0 * s, lw + 16.0 * s, 32.0 * s);
             if !selected && hover == Some(r) {
-                fill_rrect(&mut pm, r.x, r.y, r.w, r.h, 8.0 * s, color(pal.surface, 0.6));
+                fill_rrect(&mut pm, r.x, r.y, r.w, r.h, 8.0 * s, color(pal.surface2, 1.0));
             }
-            let rgb = if selected || hover == Some(r) { pal.text } else { pal.muted };
+            let rgb = if selected { pal.text } else { pal.muted };
             text::draw(&mut pm, font, fs, nx, 32.0 * s, rgb, 1.0, label);
             if selected {
-                fill_rrect(&mut pm, nx, 42.0 * s, lw, 2.0 * s, 1.0 * s, color(pal.accent, 1.0));
+                fill_rrect(&mut pm, nx - 2.0 * s, 41.0 * s, lw + 4.0 * s, 3.5 * s, 1.75 * s, color(pal.accent, 1.0));
             }
             hits.push((r, UiAct::Page(p)));
             nx += lw + 26.0 * s;

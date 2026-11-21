@@ -28,8 +28,18 @@ pub struct Palette {
     pub surface2: u32,
     pub text: u32,
     pub muted: u32,
+    /// The dark line drawn round every panel, button, plate and chip (§75).
+    ///
+    /// The storybook kits Andre keeps pointing at are not defined by their texture — they are
+    /// defined by the fact that *everything has an outline*. Take the outlines off and the same
+    /// colours read as a flat modern app; put them on and plain rounded rectangles read as
+    /// carved pieces. It is the cheapest characterful thing a procedural renderer can do.
+    pub outline: u32,
     pub border: u32,
     pub accent: u32,
+    /// The colour of a thing you press. Amber in both themes, because in these kits "button" is
+    /// a colour as much as a shape, and it has to stay itself whatever the companion is painted.
+    pub warm: u32,
     pub on_accent: u32,
     pub body: u32,
 }
@@ -43,31 +53,34 @@ impl Palette {
         };
         let accent = pet.accent();
         if dark {
-            // The window sits back and the panels come forward (§73): a raised slab needs
-            // somewhere to be raised from, and the old four-step gap between window and surface
-            // was not enough to see one.
+            // Night in the same world: the stone goes to dusk, the greens and the amber stay.
             Palette {
                 dark,
-                window: 0x151820,
-                surface: 0x282D38,
-                surface2: 0x343A48,
-                text: 0xF2F4F8,
-                muted: 0x9AA3B2,
-                border: 0x3A404D,
+                window: 0x1B2A2E,
+                surface: 0x3B4140,
+                surface2: 0x4A514E,
+                text: 0xF4EFE2,
+                muted: 0xA9A796,
+                outline: 0x141C1F,
+                border: 0x5A615D,
                 accent: mix(accent, 0xFFFFFF, 0.18),
+                warm: 0xE8872B,
                 on_accent: 0xFFFFFF,
                 body: pet.rgb(),
             }
         } else {
+            // Daylight: teal sky, warm stone slabs, and a dark line round everything (§75).
             Palette {
                 dark,
-                window: 0xE9ECF1,
-                surface: 0xFFFFFF,
-                surface2: 0xEEF0F4,
-                text: 0x1E2330,
-                muted: 0x6B7385,
-                border: 0xE1E4EA,
+                window: 0x8FC9C4,
+                surface: 0xE9E2CF,
+                surface2: 0xD6CDB5,
+                text: 0x4A4234,
+                muted: 0x766B57,
+                outline: 0x3E3A2E,
+                border: 0xBFB49A,
                 accent,
+                warm: 0xF08A2E,
                 on_accent: 0xFFFFFF,
                 body: pet.rgb(),
             }

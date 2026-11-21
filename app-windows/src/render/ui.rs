@@ -42,25 +42,32 @@ pub fn baseline(y: f32, h: f32, size: f32) -> f32 {
 /// units, which is enough to read as a raised edge at 100% and still looks deliberate at 150%.
 const LIP: f32 = 2.5;
 
-/// A raised, pressable button: a dark lip, a face, and a highlight along the top of the face.
+/// A carved piece: dark outline, a lip under it, the face, and a light edge along the top (§75).
+///
+/// This one shape is the whole look. Outline, face, bevel — a panel, a button, a plate and a
+/// chip are all the same four strokes at different sizes, which is why they read as one set.
+#[allow(clippy::too_many_arguments)] // a drawing primitive: see `stepper`
+fn carve(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, rad: f32, face: u32, pal: &Palette, s: f32, a: f32) {
+    let o = 2.0 * s; // outline thickness
+    let lip = LIP * s;
+    fill_rrect(pm, x, y, w, h, rad, color(pal.outline, a));
+    fill_rrect(pm, x + o, y + o + lip, w - o * 2.0, h - o * 2.0 - lip, rad - o, color(mix(face, 0x000000, if pal.dark { 0.4 } else { 0.26 }), a));
+    fill_rrect(pm, x + o, y + o, w - o * 2.0, h - o * 2.0 - lip, rad - o, color(face, a));
+    fill_rrect(pm, x + rad * 0.8, y + o + 1.5 * s, w - rad * 1.6, 1.8 * s, 1.0 * s, color(mix(face, 0xFFFFFF, 0.55), a * 0.8));
+}
+
+/// A raised, pressable button.
 pub fn button(pm: &mut PixmapMut, r: R, label: &str, style: BtnStyle, pal: &Palette, s: f32, hover: bool) {
     let (bg, fg, a) = match style {
-        BtnStyle::Primary => (pal.accent, pal.on_accent, 1.0),
+        // Amber, not the companion's colour: in these kits "a thing you press" is a colour.
+        BtnStyle::Primary => (pal.warm, 0xFFFFFF, 1.0),
         BtnStyle::Secondary => (pal.surface2, pal.text, 1.0),
         BtnStyle::Ghost => (pal.surface2, pal.muted, if hover { 1.0 } else { 0.0 }),
-        BtnStyle::Danger => (if pal.dark { 0x8A3A48 } else { 0xE4607A }, 0xFFFFFF, 1.0),
+        BtnStyle::Danger => (if pal.dark { 0xA6453C } else { 0xE05A4A }, 0xFFFFFF, 1.0),
     };
-    let bg = if hover && style != BtnStyle::Ghost { mix(bg, 0xFFFFFF, 0.12) } else { bg };
-    let rad = 10.0 * s;
+    let bg = if hover && style != BtnStyle::Ghost { mix(bg, 0xFFFFFF, 0.14) } else { bg };
     if a > 0.0 {
-        // The lip first, then the face on top of it, shortened by the lip so the whole control
-        // still occupies exactly `r` and the hit rectangle stays honest.
-        let lip = LIP * s;
-        fill_rrect(pm, r.x, r.y + lip, r.w, r.h - lip, rad, color(mix(bg, 0x000000, if pal.dark { 0.45 } else { 0.22 }), a));
-        fill_rrect(pm, r.x, r.y, r.w, r.h - lip, rad, color(bg, a));
-        // A hair of light along the top edge, which is what makes it read as rounded plastic
-        // rather than as a flat card with a shadow.
-        fill_rrect(pm, r.x + rad * 0.6, r.y + 1.5 * s, r.w - rad * 1.2, 1.5 * s, 1.0 * s, color(mix(bg, 0xFFFFFF, 0.5), a * 0.75));
+        carve(pm, r.x, r.y, r.w, r.h, 11.0 * s, bg, pal, s, a);
     }
     let size = 12.5 * s;
     let face_h = if a > 0.0 { r.h - LIP * s } else { r.h };
@@ -79,26 +86,61 @@ pub fn button_width(label: &str, s: f32) -> f32 {
 /// It is four blurred rounded rectangles, which is what makes the difference between a slab and
 /// a lighter rectangle printed on the background.
 pub fn panel(pm: &mut PixmapMut, x: f32, y: f32, w: f32, h: f32, pal: &Palette, s: f32) {
-    let rad = 16.0 * s;
-    let lip = 3.0 * s;
-    super::soft_shadow(pm, x, y, w, h + lip, rad, s, if pal.dark { 0.20 } else { 0.11 });
-    fill_rrect(pm, x, y + lip, w, h, rad, color(mix(pal.surface, 0x000000, if pal.dark { 0.5 } else { 0.1 }), 1.0));
-    fill_rrect(pm, x, y, w, h, rad, color(pal.surface, 1.0));
-    fill_rrect(pm, x + rad * 0.7, y + 2.0 * s, w - rad * 1.4, 1.5 * s, 1.0 * s, color(mix(pal.surface, 0xFFFFFF, if pal.dark { 0.22 } else { 0.9 }), 1.0));
+    super::soft_shadow(pm, x, y, w, h, 18.0 * s, s, if pal.dark { 0.22 } else { 0.16 });
+    carve(pm, x, y, w, h, 18.0 * s, pal.surface, pal, s, 1.0);
+    // A second line just inside the stone, the way a carved border sits in from the edge.
+    stroke_rrect(pm, x + 7.0 * s, y + 7.0 * s, w - 14.0 * s, h - 14.0 * s, 12.0 * s, color(pal.border, if pal.dark { 0.45 } else { 0.7 }), 1.5 * s);
+    // Greenery only on a slab with room for it, and only at the very corners, growing outwards
+    // and downwards. On a short row the sprigs landed across the words (§75).
+    if h > 96.0 * s {
+        leaves(pm, x + 9.0 * s, y + h - 4.0 * s, s, false);
+        leaves(pm, x + w - 9.0 * s, y + h - 4.0 * s, s, true);
+    }
 }
 
-/// The little coloured name plate that sits over the top edge of a panel, the way the title
-/// boards do in the reference art. Returns its height, so the panel can start under it.
+/// A sprig of leaves tucked under a corner of a panel (§75).
+///
+/// The signature of the kits Andre keeps showing me is not the stone, it is the greenery growing
+/// round the edges of it. Pip has drawn leaves since its first day — Sprout wears two — so this
+/// is the same handful of curves the companion is already made of, which is the whole reason the
+/// window can have them without a single image file.
+fn leaves(pm: &mut PixmapMut, x: f32, y: f32, s: f32, flip: bool) {
+    let d = if flip { -1.0 } else { 1.0 };
+    // An almond: out along the leaf's own direction, and a belly either side of it. Writing the
+    // width perpendicular to the direction is the whole difference between a leaf and a sliver.
+    let leaf = |pm: &mut PixmapMut, deg: f32, len: f32, c: u32| {
+        let a = deg.to_radians();
+        let (dx, dy) = (a.cos() * d, a.sin());
+        let (px, py) = (-dy * d, a.cos());
+        let (mx, my) = (x + dx * len * 0.5, y + dy * len * 0.5);
+        let belly = len * 0.34;
+        let mut pb = tiny_skia::PathBuilder::new();
+        pb.move_to(x, y);
+        pb.quad_to(mx + px * belly, my + py * belly, x + dx * len, y + dy * len);
+        pb.quad_to(mx - px * belly, my - py * belly, x, y);
+        pb.close();
+        super::fill_path(pm, pb.finish(), color(c, 1.0), tiny_skia::Transform::identity());
+    };
+    // Back leaves darker, front leaves lighter: two greens is enough to read as depth. They fan
+    // outwards and upwards from the corner, away from whatever the panel is saying.
+    leaf(pm, 196.0, 30.0 * s, 0x3F7522);
+    leaf(pm, 246.0, 24.0 * s, 0x3F7522);
+    leaf(pm, 158.0, 21.0 * s, 0x64A830);
+    leaf(pm, 220.0, 27.0 * s, 0x7BC243);
+    leaf(pm, 176.0, 24.0 * s, 0x7BC243);
+    super::fill_circle(pm, x - 7.0 * s * d, y - 15.0 * s, 3.5 * s, color(0x64A830, 1.0));
+}
+
+/// The coloured name board over the top edge of a panel, like a title plank (§73, carved §75).
+/// Returns its height, so the panel can start under it.
 pub fn plate(pm: &mut PixmapMut, x: f32, y: f32, label: &str, pal: &Palette, s: f32) -> f32 {
     let size = 11.5 * s;
     let f = &fonts().semibold;
-    let w = text::width(f, size, label) + 30.0 * s;
-    let h = 26.0 * s;
-    let rad = 9.0 * s;
-    fill_rrect(pm, x, y + 2.5 * s, w, h, rad, color(mix(pal.accent, 0x000000, 0.4), 1.0));
-    fill_rrect(pm, x, y, w, h, rad, color(pal.accent, 1.0));
-    fill_rrect(pm, x + rad * 0.7, y + 2.0 * s, w - rad * 1.4, 1.5 * s, 1.0 * s, color(mix(pal.accent, 0xFFFFFF, 0.55), 0.8));
-    text::draw_centered(pm, f, size, x + w / 2.0, baseline(y, h, size), pal.on_accent, 1.0, label);
+    let w = text::width(f, size, label) + 34.0 * s;
+    let h = 28.0 * s;
+    super::soft_shadow(pm, x, y, w, h, 9.0 * s, s, 0.16);
+    carve(pm, x, y, w, h, 9.0 * s, pal.accent, pal, s, 1.0);
+    text::draw_centered(pm, f, size, x + w / 2.0, baseline(y, h - LIP * s, size), pal.on_accent, 1.0, label);
     h
 }
 
@@ -135,17 +177,17 @@ fn star(pm: &mut PixmapMut, cx: f32, cy: f32, r: f32, c: tiny_skia::Color) {
 }
 
 pub fn toggle(pm: &mut PixmapMut, x: f32, y: f32, on: bool, pal: &Palette, s: f32) -> R {
-    let (w, h) = (44.0 * s, 24.0 * s);
-    let track = if on { pal.accent } else if pal.dark { 0x454B5A } else { 0xC3C9D4 };
-    fill_rrect(pm, x, y + 2.0 * s, w, h, h / 2.0, color(mix(track, 0x000000, if pal.dark { 0.45 } else { 0.18 }), 1.0));
-    fill_rrect(pm, x, y, w, h, h / 2.0, color(track, 1.0));
+    let (w, h) = (46.0 * s, 26.0 * s);
+    let track = if on { pal.accent } else if pal.dark { 0x2C3331 } else { 0xBCB29A };
+    fill_rrect(pm, x, y, w, h, h / 2.0, color(pal.outline, 1.0));
+    fill_rrect(pm, x + 2.0 * s, y + 2.0 * s, w - 4.0 * s, h - 4.0 * s, h / 2.0, color(track, 1.0));
     let kx = if on { x + w - h / 2.0 } else { x + h / 2.0 };
-    fill_circle(pm, kx, y + h / 2.0 + 1.5 * s, h / 2.0 - 3.5 * s, color(mix(0xFFFFFF, 0x000000, 0.3), 0.45));
-    fill_circle(pm, kx, y + h / 2.0, h / 2.0 - 3.5 * s, color(0xFFFFFF, 1.0));
-    R::new(x, y, w, h + 2.0 * s)
+    fill_circle(pm, kx, y + h / 2.0, h / 2.0 - 3.0 * s, color(pal.outline, 1.0));
+    fill_circle(pm, kx, y + h / 2.0, h / 2.0 - 4.5 * s, color(0xFFF6E4, 1.0));
+    R::new(x, y, w, h)
 }
 
-pub const TOGGLE_W: f32 = 44.0;
+pub const TOGGLE_W: f32 = 46.0;
 
 /// `[−]  value  [+]` with the value sitting on a filled gauge, the way an upgrade bar reads in
 /// the reference art (§73). `fill` is 0..1, or `None` for a value with no range (a time of day).
@@ -157,8 +199,9 @@ pub const TOGGLE_W: f32 = 44.0;
 pub fn stepper(pm: &mut PixmapMut, x: f32, y: f32, w: f32, value: &str, fill: Option<f32>, pal: &Palette, s: f32) -> (R, R) {
     let h = 32.0 * s;
     let rad = 10.0 * s;
-    let trough = if pal.dark { 0x1A1D24 } else { 0xDFE3EA };
-    fill_rrect(pm, x, y, w, h, rad, color(trough, 1.0));
+    let trough = if pal.dark { 0x2C3331 } else { 0xC8BEA4 };
+    fill_rrect(pm, x, y, w, h, rad, color(pal.outline, 1.0));
+    fill_rrect(pm, x + 2.0 * s, y + 2.0 * s, w - 4.0 * s, h - 4.0 * s, rad - 2.0 * s, color(trough, 1.0));
     let bw = 32.0 * s;
     if let Some(t) = fill {
         // The bar lives between the two arrows, so a full gauge never looks like it has eaten
@@ -177,9 +220,13 @@ pub fn stepper(pm: &mut PixmapMut, x: f32, y: f32, w: f32, value: &str, fill: Op
     let plus = R::new(x + w - bw, y, bw, h);
     let size = 17.0 * s;
     let f = &fonts().semibold;
+    // Round keys with their own outline, like the arrow buttons either side of an upgrade bar.
     for (r, glyph) in [(minus, "−"), (plus, "+")] {
-        fill_circle(pm, r.x + bw / 2.0, y + h / 2.0, 11.0 * s, color(if pal.dark { 0x39404F } else { 0xFFFFFF }, 1.0));
-        text::draw_centered(pm, f, size, r.x + bw / 2.0, baseline(y, h, size) - 1.0 * s, pal.text, 1.0, glyph);
+        let cx = r.x + bw / 2.0;
+        fill_circle(pm, cx, y + h / 2.0, 12.0 * s, color(pal.outline, 1.0));
+        fill_circle(pm, cx, y + h / 2.0, 10.0 * s, color(pal.warm, 1.0));
+        fill_circle(pm, cx, y + h / 2.0 - 2.5 * s, 6.5 * s, color(mix(pal.warm, 0xFFFFFF, 0.3), 0.55));
+        text::draw_centered(pm, f, size, cx, baseline(y, h, size) - 1.0 * s, 0xFFFFFF, 1.0, glyph);
     }
     let vs = 13.0 * s;
     let on_bar = fill.is_some_and(|t| t > 0.45);
@@ -200,10 +247,9 @@ pub fn chips(pm: &mut PixmapMut, x: f32, y: f32, labels: &[&str], on: &[bool], p
         let w = text::width(f, size, label) + 26.0 * s;
         let r = R::new(cx, y, w, h);
         let lit = on.get(i).copied().unwrap_or(false);
-        let bg = if lit { pal.accent } else if pal.dark { 0x343B49 } else { 0xDFE3EA };
-        fill_rrect(pm, r.x, r.y + 2.0 * s, r.w, r.h, h / 2.0, color(mix(bg, 0x000000, if pal.dark { 0.45 } else { 0.18 }), 1.0));
-        fill_rrect(pm, r.x, r.y, r.w, r.h, h / 2.0, color(bg, 1.0));
-        let fg = if lit { pal.on_accent } else { pal.muted };
+        let bg = if lit { pal.accent } else if pal.dark { 0x2C3331 } else { 0xC8BEA4 };
+        carve(pm, r.x, r.y, r.w, r.h, h / 2.0, bg, pal, s, 1.0);
+        let fg = if lit { pal.on_accent } else { pal.text };
         text::draw_centered(pm, f, size, r.x + r.w / 2.0, baseline(r.y, r.h, size), fg, 1.0, label);
         out.push(R::new(r.x, r.y, r.w, r.h + 2.0 * s));
         cx += w + 7.0 * s;
@@ -223,20 +269,19 @@ pub fn segmented(pm: &mut PixmapMut, x: f32, y: f32, options: &[&str], selected:
     let pad = 14.0 * s;
     let widths: Vec<f32> = options.iter().map(|o| text::width(&fonts().semibold, size, o) + pad * 2.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 6.0 * s;
-    let trough = if pal.dark { 0x1A1D24 } else { 0xDFE3EA };
-    fill_rrect(pm, x, y, total, h, 10.0 * s, color(trough, 1.0));
+    let trough = if pal.dark { 0x2C3331 } else { 0xC8BEA4 };
+    fill_rrect(pm, x, y, total, h, 10.0 * s, color(pal.outline, 1.0));
+    fill_rrect(pm, x + 2.0 * s, y + 2.0 * s, total - 4.0 * s, h - 4.0 * s, 8.0 * s, color(trough, 1.0));
     let mut out = Vec::new();
     let mut cx = x + 3.0 * s;
     for (i, (o, w)) in options.iter().zip(&widths).enumerate() {
         let r = R::new(cx, y + 3.0 * s, *w, h - 6.0 * s);
         if i == selected {
-            // The chosen one is a raised, accent-coloured key sitting in the trough, so which
+            // The chosen one is a carved, accent-coloured key sitting in the trough, so which
             // option is live reads from across the room rather than from a shade of grey.
-            fill_rrect(pm, r.x, r.y + 1.5 * s, r.w, r.h, 7.0 * s, color(mix(pal.accent, 0x000000, 0.4), 1.0));
-            fill_rrect(pm, r.x, r.y, r.w, r.h, 7.0 * s, color(pal.accent, 1.0));
-            fill_rrect(pm, r.x + 5.0 * s, r.y + 1.5 * s, r.w - 10.0 * s, 1.5 * s, 1.0 * s, color(mix(pal.accent, 0xFFFFFF, 0.5), 0.75));
+            carve(pm, r.x, r.y, r.w, r.h, 8.0 * s, pal.accent, pal, s, 1.0);
         }
-        let fg = if i == selected { pal.on_accent } else { pal.muted };
+        let fg = if i == selected { pal.on_accent } else { pal.text };
         text::draw_centered(pm, &fonts().semibold, size, r.x + r.w / 2.0, baseline(r.y, r.h, size), fg, 1.0, o);
         out.push(r);
         cx += w;
@@ -257,9 +302,10 @@ pub fn day_chips(pm: &mut PixmapMut, x: f32, y: f32, mask: u8, pal: &Palette, s:
     for (i, l) in L.iter().enumerate() {
         let cx = x + i as f32 * (d + gap);
         let on = mask & (1 << i) != 0;
-        let (bg, fg) = if on { (pal.accent, pal.on_accent) } else { (if pal.dark { 0x343B49 } else { 0xDFE3EA }, pal.muted) };
-        fill_circle(pm, cx + d / 2.0, y + d / 2.0 + 2.0 * s, d / 2.0, color(mix(bg, 0x000000, if pal.dark { 0.45 } else { 0.18 }), 1.0));
-        fill_circle(pm, cx + d / 2.0, y + d / 2.0, d / 2.0, color(bg, 1.0));
+        let (bg, fg) = if on { (pal.accent, pal.on_accent) } else { (if pal.dark { 0x2C3331 } else { 0xC8BEA4 }, pal.text) };
+        fill_circle(pm, cx + d / 2.0, y + d / 2.0, d / 2.0, color(pal.outline, 1.0));
+        fill_circle(pm, cx + d / 2.0, y + d / 2.0, d / 2.0 - 2.0 * s, color(bg, 1.0));
+        fill_circle(pm, cx + d / 2.0, y + d / 2.0 - 2.5 * s, d / 2.0 - 6.0 * s, color(mix(bg, 0xFFFFFF, 0.35), 0.5));
         let size = 11.5 * s;
         text::draw_centered(pm, &fonts().semibold, size, cx + d / 2.0, baseline(y, d, size), fg, 1.0, l);
         out.push(R::new(cx, y, d, d));
