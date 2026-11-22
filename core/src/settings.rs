@@ -522,7 +522,7 @@ impl Default for DatesSettings {
             items: Vec::new(),
             calendars: Vec::new(),
             event_alerts: EventAlerts::Important,
-            event_lead_min: 10,
+            event_lead_min: fixed::EVENT_LEAD_MIN,
             keywords: ["interview", "doctor", "dentist", "appointment", "flight", "exam", "deadline"]
                 .iter()
                 .map(|s| s.to_string())
@@ -658,8 +658,9 @@ pub mod fixed {
     pub const SNOOZE_MIN: u32 = 10;
     /// How long an unanswered bubble stays before it folds into the badge on the pet.
     pub const BUBBLE_MIN: u32 = 3;
-    /// Minutes before a timed event that has no alert of its own.
-    pub const EVENT_LEAD_MIN: u32 = 10;
+    /// Minutes before a timed event. Deliberately not one of Google's defaults (10 and 30), so
+    /// Pip's nudge never lands in the same second as the organiser's own popup (§76).
+    pub const EVENT_LEAD_MIN: u32 = 5;
     /// Minutes between mail checks while you are at the PC. Night-time backs off separately.
     pub const MAIL_CHECK_MIN: u32 = 3;
 }

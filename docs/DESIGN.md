@@ -3815,3 +3815,109 @@ muted colour went a shade darker so a hint reads on both the stone and the sky.
 216 tests pass, clippy reports exactly what it reported before. Nothing was added to what the
 program carries: no fonts, no images, no texture — the leaves are five quadratic curves each, and
 they are drawn only on panels tall enough to want them.
+
+## 76. The calendar was already a reminder; it just could not be an important one, 2026-11-22
+
+Andre asked for Google Calendar and Pip's reminder system to be made into one coordinated
+system, with ten numbered expectations. Reading the code first changed the shape of the job, as
+it keeps doing: **six of the ten already worked.** Calendar events have gone into the same
+`due_items` queue as water and custom reminders since Phase 2 — same scheduling, same bubbles,
+same per-creature gestures, same snooze state, same morning summary. Nothing needed connecting.
+
+What was wrong was subtler and, in one case, exactly the bug §70 found in email.
+
+### Every event in the program was `Normal`
+
+`dates_events_due` filtered on `event_important` and then wrote `priority: Priority::Normal` for
+whatever survived. So the rules decided *whether* Pip spoke and discarded *how much it mattered*
+— which meant marking a calendar important in settings changed nothing about the reminder, an
+event could never break through do-not-disturb, and the amber stripe down the card could never
+appear on one.
+
+The fix is §70's, in the same shape. `agenda::event_reason` now returns *why* an event may
+interrupt rather than a bare yes:
+
+| Why it is allowed to interrupt | | Priority |
+|---|---|---|
+| On a calendar the person marked important | chosen | **High** |
+| Its title contains one of the person's words | chosen | **High** |
+| It carries its own alarm | the organiser's doing | Normal |
+| Any timed event, when "All timed" is set | the setting's doing | Normal |
+
+A calendar you marked and a word you typed are decisions you made. An alarm attached to an
+invitation is somebody else's. `Why::chosen` is the same predicate as `email::Reason::chosen`,
+deliberately — there is now one idea in the program about what "important" means and two places
+that ask it.
+
+### An appointment is not a chore
+
+`ItemKey::Event` and `ItemKey::Custom` shared one arm in `manner`, so "Stand-up at ten" and "take
+your vitamins" got identical body language. They are not the same message. A chore is something
+you promised yourself and have not done, which is what the restless fidget is for. An event is a
+thing that begins in five minutes whether or not you are ready, so its gesture is *noticing* —
+a glance, a start, a look at the screen — and it always ends on the point, because the single
+fact worth miming is that the clock has moved. No fidgeting: restlessness there would say "you
+still have not done this", which is untrue of a meeting.
+
+### Not at the same second as Google
+
+`event_alert_at` used `e.alarm_min.unwrap_or(lead)`, so for any event carrying an alarm Pip
+notified at *exactly* the moment Google's own popup appeared. Two notifications, same second,
+every time — and it looked deliberate, because it was: the original intent was to respect the
+organiser's timing.
+
+Pip now always uses its own lead and ignores the event's alarm for timing. The alarm still
+counts as a *reason* to speak, because somebody setting one is a sign they care; it just no
+longer decides when. The lead moved from ten minutes to **five**, because ten and thirty are
+Google's own defaults and five is not: the two cannot collide even by accident. The division of
+labour reads properly now — Google warns you the appointment is coming, Pip says it is about to
+start.
+
+Pip cannot suppress Google's notifications and this does not pretend to. It stops Pip standing
+in the same doorway.
+
+### An organiser nudging a meeting should not undo "got it"
+
+An occurrence is keyed `uid@start`, so a meeting moved by five minutes after it had been
+answered came back as a brand-new reminder. `agenda::event_acked` now accepts any ack for the
+same event within six hours. More than six hours apart is a different appointment and deserves
+mentioning again; a daily series is twenty-four hours apart and a weekly one is seven days, so
+neither can swallow the other's acknowledgement.
+
+### Dismiss was Done wearing a different word
+
+This was the heart of what Andre actually asked for, and the smallest change in the list.
+
+```rust
+(ItemKey::Custom(id), _) => schedule::ack_custom(..),
+```
+
+One arm for every answer that was not Snooze. So brushing a reminder aside did precisely what
+finishing it did: counted the occurrence discharged, and switched a one-off off for good. Seeing
+a reminder and doing the thing behind it are different, and a companion that cannot tell them
+apart cannot help anybody be accountable for anything.
+
+`ack_custom` now does what its name says, and `set_aside_custom` is the quieter half: the
+occurrence stops asking and nothing else happens. No cheer, no affection, and a dismissed
+one-off stays on the list, undone, where its owner can still see it. Verified live — *Done*
+leaves a cheer on screen, *Dismiss* leaves nothing.
+
+The rest of the accountability request was already true and is worth recording as such: Pip has
+never credited acknowledging an event, a summary or an email, and there is a comment in
+`card_action` that says so in as many words — *"Acknowledging information isn't an
+accomplishment — no confetti."* And no acknowledgement of any kind can touch the calendar,
+because Pip holds `calendar.readonly` and could not write to Google if it tried.
+
+### Left for its own session
+
+Attaching a personal task to a calendar event — a reminder whose time follows an event rather
+than the clock — is the one item on the list that adds a concept rather than fixing one. It
+needs a settings field, a scheduling path, an event picker and sync support, and it should not
+ride along with four repairs.
+
+### Measured
+
+221 tests pass; five are new. Clippy reports exactly what it reported before. Verified in a
+running copy: an event on an important calendar comes through `High` and wears the amber stripe
+no calendar event has ever been able to show, while the same event with only its own alarm comes
+through `Normal`.

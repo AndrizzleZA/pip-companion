@@ -210,13 +210,40 @@ fn manner(who: Character, key: &ItemKey, urge: Urgency, vital: bool, roll: u64) 
             (first, if loud { Some(A::Point) } else { after })
         }
 
-        // -- Calendar events and the person's own reminders. ------------------------------------
+        // -- Something in the diary is about to start. ------------------------------------------
         //
-        // These are the ones with no mime available: there is no body language for "stand-up at
-        // ten". So this is where the restlessness lives — a creature that has been waiting for you
-        // to get on with something — and where the variation matters most, because these are the
-        // reminders people have several of a day.
-        ItemKey::Event(_) | ItemKey::Custom(_) => {
+        // An appointment and a chore are not the same message, and until §76 they shared this
+        // arm and got the same body language. A calendar event is not something you promised
+        // yourself to get around to — it is a thing that begins in five minutes whether or not
+        // you are ready. So the shape here is *noticing*: a look at the screen or a start, then
+        // a point, because the one fact worth miming is that the clock has moved. No fidgeting:
+        // restlessness says "you still have not done this", which is the other arm's job.
+        ItemKey::Event(_) => {
+            let first = if loud {
+                A::Alert
+            } else {
+                match (who, pick) {
+                    (Character::Pebble, 0) => A::Peer,
+                    (Character::Kit, 0) => A::Curious,
+                    (Character::Moth, 0) => A::Shake,
+                    (Character::Bunny, 0) => A::Hop,
+                    (_, 0) => A::LookAround,
+                    (_, 1) => A::Peer,
+                    _ => A::Tap,
+                }
+            };
+            // Always the point. An event's whole content is "look, it is nearly time", and a
+            // gesture that does not end by indicating the screen has not said it.
+            (first, Some(A::Point))
+        }
+
+        // -- The person's own reminders. --------------------------------------------------------
+        //
+        // These are the ones with no mime available: there is no body language for "take your
+        // vitamins". So this is where the restlessness lives — a creature that has been waiting
+        // for you to get on with something — and where the variation matters most, because these
+        // are the reminders people have several of a day.
+        ItemKey::Custom(_) => {
             let first = if loud {
                 A::Alert
             } else {

@@ -321,16 +321,29 @@ pub fn next_event_in<Tz: TimeZone>(s: &Settings, st: &State, events: &[Event], n
 // ---------------------------------------------------------------------------------------------
 
 /// "Done" on a custom reminder (or dismiss — both mean handled). One-offs switch themselves off.
+/// The person finished it. The occurrence stops asking, and a one-off switches itself off
+/// because there is nothing left for it to do.
 pub fn ack_custom(s: &mut Settings, st: &mut State, id: &str, occurrence: i64, now: i64) {
-    let rs = st.reminders.entry(id.to_string()).or_default();
-    rs.acked = rs.acked.max(occurrence);
-    rs.snooze_until = None;
+    set_aside_custom(st, id, occurrence);
     if let Some(r) = s.reminder_mut(id) {
         if r.days.is_empty() {
             r.enabled = false;
             r.updated_at = now;
         }
     }
+}
+
+/// The person waved it away. It stops asking about *this* occurrence and nothing else (§76).
+///
+/// Dismiss used to run `ack_custom`, so brushing a reminder aside did exactly what finishing it
+/// did: it counted the occurrence done and switched a one-off off for good. Seeing a reminder
+/// and discharging the responsibility behind it are different things, and a companion that
+/// cannot tell them apart cannot help anybody be accountable for anything. A dismissed one-off
+/// therefore stays on the list, undone, where its owner can still see it.
+pub fn set_aside_custom(st: &mut State, id: &str, occurrence: i64) {
+    let rs = st.reminders.entry(id.to_string()).or_default();
+    rs.acked = rs.acked.max(occurrence);
+    rs.snooze_until = None;
 }
 
 pub fn snooze_custom(st: &mut State, id: &str, until: i64) {
@@ -413,15 +426,24 @@ fn dates_events_due<Tz: TimeZone>(s: &Settings, st: &State, events: &[Event], no
         }
     }
     // Events: from their alert time until they end (at least 15 minutes after start).
-    for e in events.iter().filter(|e| event_important(s, e)) {
+    //
+    // Two kinds of important, exactly as for mail (§70, §76). Every event here has already
+    // passed `event_reason`; this is only about which way it got in. A calendar the person
+    // marked important, or one of their own words, is a decision they made and is filed `High`,
+    // so it can break through do-not-disturb if they allowed that and earns the stronger
+    // reaction. An event that merely carries its own alarm stays `Normal`. Before this, every
+    // event in the program was `Normal` and an important calendar meant nothing at all.
+    for e in events.iter() {
+        let Some(why) = crate::agenda::event_reason(s, e) else { continue };
         let at = event_alert_at(s, e, tz);
         let key = e.key();
         if at <= now
             && now < e.end.max(e.start + 900)
-            && !st.events_acked.contains_key(&key)
+            && !crate::agenda::event_acked(&st.events_acked, e)
             && snoozed(st, &event_state_key(&key), now).is_none()
         {
-            out.push(Due { key: ItemKey::Event(key), occurrence: at, priority: Priority::Normal, late: now > e.start });
+            let priority = if why.chosen() { Priority::High } else { Priority::Normal };
+            out.push(Due { key: ItemKey::Event(key), occurrence: at, priority, late: now > e.start });
         }
     }
     // Important email: one grouped item while anything is waiting.
@@ -761,6 +783,49 @@ mod tests {
         assert!(due_items(&s, &st, on(25, 9, 30), &tz()).is_empty());
     }
 
+    /// An event on a calendar you marked important outranks one that merely came with an alarm
+    /// (§76). Before this every event in the program was `Normal`, so marking a calendar
+    /// important changed whether Pip spoke and nothing whatever about how.
+    #[test]
+    fn an_important_calendar_outranks_an_invitation_with_an_alarm() {
+        use crate::calendar::{CalendarFeed, Event};
+        let (mut s, st) = quiet_setup();
+        s.dates.calendars.push(CalendarFeed { id: "work".into(), important: true, ..Default::default() });
+        let ev = |title: &str, feed: &str, alarm| Event {
+            uid: title.into(),
+            title: title.into(),
+            start: at(14, 0),
+            end: at(14, 30),
+            all_day: false,
+            alarm_min: alarm,
+            feed_id: feed.into(),
+        };
+        let one_to_one = ev("1:1", "work", None);
+        let d = due_items_in(&s, &st, std::slice::from_ref(&one_to_one), at(13, 55), &tz());
+        assert_eq!(d[0].priority, Priority::High, "a calendar you marked is a decision you made");
+
+        let review = ev("Review", "home", Some(10));
+        let d = due_items_in(&s, &st, std::slice::from_ref(&review), at(13, 55), &tz());
+        assert_eq!(d[0].priority, Priority::Normal, "its own alarm is the organiser's doing");
+    }
+
+    /// Dismiss is not Done (§76). Both stop it asking; only one of them says you did it.
+    #[test]
+    fn waving_a_task_away_does_not_finish_it() {
+        let (mut s, mut st) = quiet_setup();
+        let id = "once".to_string();
+        // A one-off: no repeating days, so finishing it has nothing left to do.
+        s.reminders.push(CustomReminder::new(id.clone(), "Post the form", vec![TimeOfDay::hm(9, 0)], DaySet::NONE, at(8, 0)));
+        let occ = at(9, 0);
+
+        set_aside_custom(&mut st, &id, occ);
+        assert!(due_items(&s, &st, at(9, 5), &tz()).is_empty(), "it stops asking");
+        assert!(s.reminders[0].enabled, "but it is still on the list, undone");
+
+        ack_custom(&mut s, &mut st, &id, occ, at(9, 6));
+        assert!(!s.reminders[0].enabled, "finishing it is what retires it");
+    }
+
     #[test]
     fn important_event_alerts_until_it_ends() {
         use crate::calendar::Event;
@@ -768,16 +833,17 @@ mod tests {
         let dentist = Event { uid: "x".into(), title: "Dentist".into(), start: at(14, 0), end: at(14, 30), all_day: false, alarm_min: None, feed_id: "f".into() };
         let lunch = Event { uid: "y".into(), title: "Lunch".into(), start: at(12, 0), end: at(13, 0), all_day: false, alarm_min: None, feed_id: "f".into() };
         let evs = vec![lunch, dentist.clone()];
+        // Five minutes before, not ten, and not the organiser's own alarm time (§76).
         assert!(due_items_in(&s, &st, &evs, at(12, 0), &tz()).is_empty(), "lunch is informational");
-        assert_eq!(next_event_in(&s, &st, &evs, at(12, 0), &tz()), at(13, 50));
-        let d = due_items_in(&s, &st, &evs, at(13, 50), &tz());
+        assert_eq!(next_event_in(&s, &st, &evs, at(12, 0), &tz()), at(13, 55));
+        let d = due_items_in(&s, &st, &evs, at(13, 55), &tz());
         assert_eq!(d[0].key, ItemKey::Event(dentist.key()));
         assert!(due_items_in(&s, &st, &evs, at(14, 31), &tz()).is_empty(), "over");
-        snooze_key(&mut st, event_state_key(&dentist.key()), at(13, 55));
-        assert!(due_items_in(&s, &st, &evs, at(13, 52), &tz()).is_empty());
-        assert_eq!(due_items_in(&s, &st, &evs, at(13, 55), &tz()).len(), 1);
-        ack_event(&mut st, &dentist.key(), at(13, 56));
-        assert!(due_items_in(&s, &st, &evs, at(13, 57), &tz()).is_empty());
+        snooze_key(&mut st, event_state_key(&dentist.key()), at(13, 58));
+        assert!(due_items_in(&s, &st, &evs, at(13, 56), &tz()).is_empty());
+        assert_eq!(due_items_in(&s, &st, &evs, at(13, 58), &tz()).len(), 1);
+        ack_event(&mut st, &dentist.key(), at(13, 59));
+        assert!(due_items_in(&s, &st, &evs, at(14, 0), &tz()).is_empty());
     }
 
     #[test]

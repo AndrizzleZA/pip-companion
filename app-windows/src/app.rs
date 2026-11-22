@@ -1225,10 +1225,14 @@ impl App {
                     (ItemKey::Custom(id), Action::Snooze) => {
                         schedule::snooze_custom(&mut self.state, id, now + self.settings.notify.snooze_min as i64 * 60);
                     }
-                    (ItemKey::Custom(id), _) => {
+                    // Done and Dismiss are not the same answer (§76). Done discharges the
+                    // responsibility: the cheer and the credit below are earned, and a one-off
+                    // has nothing left to do so it switches off. Dismiss only stops it asking.
+                    (ItemKey::Custom(id), Action::Done) => {
                         schedule::ack_custom(&mut self.settings, &mut self.state, id, p.occurrence, now);
                         self.settings_dirty = true;
                     }
+                    (ItemKey::Custom(id), _) => schedule::set_aside_custom(&mut self.state, id, p.occurrence),
                     (ItemKey::Date(id), Action::Snooze) => {
                         schedule::snooze_key(&mut self.state, schedule::date_state_key(id), now + self.settings.notify.snooze_min as i64 * 60);
                     }
@@ -2088,6 +2092,34 @@ impl App {
                             });
                         }
                         ItemKey::Mail
+                    }
+                    // A calendar event, so the §76 behaviour can actually be watched: `high`
+                    // plants it on an important calendar, anything else gives it only its own
+                    // alarm, which is the difference the priority now turns on.
+                    "event" => {
+                        let feed = if prio == Priority::High { "dev-important" } else { "dev-plain" };
+                        if !self.settings.dates.calendars.iter().any(|c| c.id == feed) {
+                            self.settings.dates.calendars.push(pip_core::calendar::CalendarFeed {
+                                id: feed.into(),
+                                name: "Dev calendar".into(),
+                                important: prio == Priority::High,
+                                ..Default::default()
+                            });
+                        }
+                        let e = pip_core::calendar::Event {
+                            uid: "dev-event".into(),
+                            title: "Stand-up".into(),
+                            start: now_unix() + 240,
+                            end: now_unix() + 2040,
+                            all_day: false,
+                            alarm_min: Some(10),
+                            feed_id: feed.into(),
+                        };
+                        let key = e.key();
+                        self.state.events_acked.clear();
+                        self.events.retain(|x| x.uid != e.uid);
+                        self.events.push(e);
+                        ItemKey::Event(key)
                     }
                     _ => {
                         let id = "dev-reminder".to_string();
