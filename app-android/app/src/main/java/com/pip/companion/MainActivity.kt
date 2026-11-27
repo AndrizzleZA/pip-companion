@@ -47,6 +47,8 @@ class MainActivity : ComponentActivity() {
         val reminders: List<Reminder> = emptyList(),
         /// Today's water, or null when water is switched off on the PC.
         val water: Water? = null,
+        /// What today holds. Null only if the engine could not answer at all.
+        val today: Today? = null,
         /// The next few birthdays and anniversaries.
         val dates: List<Upcoming> = emptyList(),
         val asking: List<JSONObject> = emptyList(),
@@ -61,6 +63,20 @@ class MainActivity : ComponentActivity() {
     data class Water(val count: Int, val goal: Int)
 
     data class Upcoming(val what: String, val away: String)
+
+    /// Your day, as the phone's first screen (§77). The PC has had this since §72; the phone
+    /// has had a list of reminders and nothing that answers "what is today".
+    data class Today(
+        val date: String,
+        val agenda: List<Line>,
+        val nextWater: String?,
+        val nextReminder: String?,
+        val streak: Int,
+        val quietUntil: String?,
+    )
+
+    /// One thing happening today: a holiday, a birthday, or a calendar event with a time.
+    data class Line(val at: String?, val what: String, val important: Boolean)
 
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh() }
 
@@ -282,6 +298,7 @@ class MainActivity : ComponentActivity() {
             note = outcome?.error ?: noteFor(outcome),
             reminders = reminders,
             water = water(),
+            today = today(),
             dates = dates(),
             asking = outcome?.asking ?: emptyList(),
             silenced = silencedReason(),
@@ -316,6 +333,27 @@ class MainActivity : ComponentActivity() {
     private fun withClock(args: JSONObject): JSONObject {
         val now = Auth.now()
         return args.put("now", now).put("tz_offset_min", TimeZone.getDefault().getOffset(now * 1000) / 60000)
+    }
+
+    /// Your day (§77). Every word of it comes from the engine — the same `agenda_for_day` the
+    /// PC's Today page and morning summary are built from — so the two devices cannot describe
+    /// one day differently. Calendar events are not passed yet because the phone has none; the
+    /// day they travel in the sync file, they are one argument on this call.
+    private fun today(): Today? = try {
+        val t = Native.ask("today", withClock(JSONObject().put("settings", store.settings).put("state", store.state)))
+        val a = t.getJSONArray("agenda")
+        Today(
+            date = t.optString("date"),
+            agenda = (0 until a.length()).map { a.getJSONObject(it) }.map { l ->
+                Line(at = l.optString("at").ifEmpty { null }, what = l.optString("what"), important = l.optBoolean("important"))
+            },
+            nextWater = t.optString("next_water").ifEmpty { null },
+            nextReminder = t.optJSONObject("next_reminder")?.let { "${it.optString("what")} at ${it.optString("at")}" },
+            streak = t.optInt("streak"),
+            quietUntil = t.optString("quiet_until").ifEmpty { null },
+        )
+    } catch (e: Exception) {
+        null // the card is not worth failing the screen over
     }
 
     /// What's coming up. The wording comes from the engine, so the phone and the PC never
@@ -376,14 +414,79 @@ private fun Home(
                 Pip(settings, state)
             }
             Spacer(Modifier.height(8.dp))
-            Text("Pip", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.SemiBold)
+            // The date, not the app's own name (§77). A phone already says what it is in the
+            // launcher; what it does not say is what today holds.
+            Text(
+                s.today?.date ?: "Pip",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
             Spacer(Modifier.height(4.dp))
             Text(
-                if (s.connected) "Your reminders, the same here as on your PC." else "Sign in with the same Google account as your PC.",
+                if (s.connected) "Your day, the same here as on your PC." else "Sign in with the same Google account as your PC.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(16.dp))
+
+            // Today: what is on, what is coming, and whether Pip is holding its tongue.
+            if (s.connected) s.today?.let { t ->
+                val coming = listOfNotNull(
+                    t.nextWater?.let { "Next water around $it" },
+                    t.nextReminder,
+                    t.quietUntil?.let { "Not disturbing you until $it" },
+                )
+                if (t.agenda.isNotEmpty() || coming.isNotEmpty()) {
+                    Card(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Today", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                if (t.streak >= 2) {
+                                    Text(
+                                        "${t.streak}-day streak",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            if (t.agenda.isEmpty()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    "Nothing in the diary.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            for (line in t.agenda) {
+                                Spacer(Modifier.height(6.dp))
+                                Row {
+                                    // A column for the time, so the untimed things line up with
+                                    // the timed ones instead of starting wherever they like.
+                                    Text(
+                                        line.at ?: "·",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(52.dp),
+                                    )
+                                    Text(
+                                        line.what,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (line.important) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                            for (line in coming) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    line,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!s.connected) {
                 Card(Modifier.fillMaxWidth()) {

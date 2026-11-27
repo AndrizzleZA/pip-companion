@@ -221,6 +221,54 @@ fn dispatch(name: &str, a: &Value) -> Result<Value, String> {
                 "state": if rolled { to_value(&state)? } else { Value::Null },
             }))
         }
+        // Your day, for the phone's Today card (§77).
+        //
+        // The same `agenda::brief_lines` the PC's morning summary is built from, so the two
+        // devices cannot describe the same day differently. Calendar events are passed in rather
+        // than fetched: the phone has none yet — they live in the PC's own cache and do not
+        // travel in the sync file — so this answers with holidays and important dates today, and
+        // gains the events the day they arrive without this call changing.
+        "today" => {
+            let settings: Settings = from_field(a, "settings")?;
+            let state: State = from_field(a, "state")?;
+            let now = int_field(a, "now")?;
+            let tz = zone(a)?;
+            let today = pip_core::time::local(&tz, now).date();
+            let events: Vec<pip_core::calendar::Event> = match a.get("events") {
+                Some(Value::Null) | None => Vec::new(),
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("events: {e}"))?,
+            };
+            let agenda: Vec<Value> = pip_core::agenda::agenda_for_day(&settings, &events, today, &tz)
+                .into_iter()
+                .map(|i| {
+                    json!({
+                        "at": i.time.map(|t| pip_core::time::local(&tz, t).format("%H:%M").to_string()),
+                        "what": i.text,
+                        "important": i.important,
+                    })
+                })
+                .collect();
+            // What is coming rather than what has gone: the next water and the next reminder,
+            // both read from the same schedule the alarms are armed from.
+            let next_water = schedule::water_next(&settings, &state, now, &tz)
+                .filter(|_| settings.water.enabled)
+                .map(|t| pip_core::time::local(&tz, t).format("%H:%M").to_string());
+            let next_reminder = settings
+                .reminders
+                .iter()
+                .filter_map(|r| schedule::reminder_next(r, &state, now, &tz).map(|t| (t, r)))
+                .min_by_key(|(t, _)| *t)
+                .map(|(t, r)| json!({ "at": pip_core::time::local(&tz, t).format("%H:%M").to_string(), "what": r.title }));
+            Ok(json!({
+                "date": pip_core::time::long_date(today),
+                "agenda": agenda,
+                "next_water": next_water,
+                "next_reminder": next_reminder,
+                "streak": state.streak,
+                // Said plainly, because a quiet phone that is quiet on purpose should say so.
+                "quiet_until": schedule::is_quiet(&settings, now, &tz).then(|| settings.quiet.end.to_string()),
+            }))
+        }
         // "Had a glass". The same core call the PC makes, so a glass counts the same on both.
         "drink" => {
             let settings: Settings = from_field(a, "settings")?;
@@ -631,6 +679,57 @@ mod real_data {
         assert_eq!(list["items"][0]["what"], "Birthday");
         assert_eq!(list["items"][0]["days"], 351);
         assert_eq!(list["items"][0]["when"], "Wednesday 22 September", "the PC's own wording");
+    }
+
+    /// The phone's Today card (§77). It is the same `agenda_for_day` the PC's morning summary
+    /// uses, so the two devices cannot describe one day differently — and it has to answer
+    /// sensibly with no calendar events, because the phone has none until they travel in the
+    /// sync file.
+    #[test]
+    fn today_reads_the_same_day_the_pc_would() {
+        // Tuesday 22 September 2026, 08:00 in SAST (UTC+2).
+        let now = 1_790_056_800;
+        let settings = json!({
+            "pet": { "name": "Pip" },
+            "water": { "enabled": true, "interval_min": 60, "start": "08:00", "end": "20:00", "daily_goal": 8 },
+            "quiet": { "enabled": true, "start": "22:00", "end": "07:00" },
+            "reminders": [{
+                "id": "r1", "title": "Take vitamins", "times": ["20:00"],
+                "days": 127, "enabled": true, "updated_at": 1,
+            }],
+            "dates": {
+                "notify_at": "09:00",
+                "items": [{ "id": "d1", "title": "Thandi", "kind": "birthday", "month": 9, "day": 22, "year": 1990, "lead_days": 0, "updated_at": 1 }],
+            },
+        });
+        let args = json!({ "settings": settings, "state": {}, "now": now, "tz_offset_min": 120 });
+        let t = dispatch("today", &args).unwrap();
+
+        assert_eq!(t["date"], "Tuesday 22 September");
+        assert_eq!(t["agenda"][0]["what"], "Thandi's birthday (turns 36)");
+        assert_eq!(t["agenda"][0]["at"], Value::Null, "a birthday is not at a time of day");
+        assert_eq!(t["next_reminder"]["what"], "Take vitamins");
+        assert_eq!(t["next_reminder"]["at"], "20:00");
+        assert_eq!(t["quiet_until"], Value::Null, "eight in the morning is not quiet hours");
+        assert!(t["next_water"].is_string(), "water is on, so something is coming");
+    }
+
+    /// And with a calendar event passed in, which is what this call will be given the day events
+    /// reach the phone. Written now so that change is a one-line Kotlin edit, not a bridge edit.
+    #[test]
+    fn today_places_a_calendar_event_in_the_day() {
+        let now = 1_790_056_800; // 08:00
+        let settings = json!({
+            "pet": { "name": "Pip" },
+            "dates": { "notify_at": "09:00", "event_alerts": "all" },
+        });
+        let events = json!([{
+            "uid": "e1", "title": "Stand-up", "start": 1_790_062_200_i64, "end": 1_790_064_000_i64, // 09:30-10:00
+            "all_day": false, "alarm_min": null, "feed_id": "f",
+        }]);
+        let t = dispatch("today", &json!({ "settings": settings, "state": {}, "now": now, "tz_offset_min": 120, "events": events })).unwrap();
+        assert_eq!(t["agenda"][0]["what"], "Stand-up");
+        assert_eq!(t["agenda"][0]["at"], "09:30");
     }
 }
 
